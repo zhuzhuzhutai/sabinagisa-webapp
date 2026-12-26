@@ -45,7 +45,7 @@ const meta={
 const names={overview:'Overview',commands:'Shop Commands',menu:'Menu',collections:'Collections',roleplay:'Roleplay',favorites:'Favorites',collection:'Collections',item:'Menu Details',search:'Search'};
 const QS=(s)=>document.querySelector(s),workspace=QS('#workspace'),search=QS('#search');
 const esc=(v)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let state={view:'overview',set:'all',item:null,tab:'story',query:''},previous={...state},favorites=new Set(),stored=true;
+let state={view:'overview',set:'all',item:null,tab:'story',query:''},favorites=new Set(),stored=true;
 try{const v=JSON.parse(localStorage.getItem('sabinagisa.portal.favorites.v1')||'[]');if(Array.isArray(v))favorites=new Set(v)}catch(e){stored=false}
 const byId=id=>menus.find(m=>m.id===id);
 const count=set=>menus.filter(m=>m.set===set).length;
@@ -73,16 +73,69 @@ function favoritesView(){let items=menus.filter(m=>favorites.has(favKey(m.id))),
 function searchView(){const q=state.query.toLocaleLowerCase();let ms=menus.filter(m=>[m.name,m.type,m.story||'',meta[m.set].title,...(m.lines||[])].join(' ').toLocaleLowerCase().includes(q)),cs=cmds.filter(c=>[c.label,c.text,c.group].join(' ').toLocaleLowerCase().includes(q)),sets=keys.filter(k=>[meta[k].title,meta[k].sub,setIntros[k]].join(' ').toLocaleLowerCase().includes(q));return heading('Search','ผลการค้นหา “'+state.query+'” · '+(ms.length+cs.length+sets.length)+' รายการ')+(!ms.length&&!cs.length&&!sets.length?'<div class="empty">ไม่พบข้อมูล ลองเปลี่ยนคำค้น</div>':'')+(sets.length?section('Collections','<div class="collection-grid">'+sets.map(card).join('')+'</div>'):'')+(ms.length?section('Menu & Roleplay','<div class="list">'+ms.map(m=>row(m, m.lines?.some(l=>l.toLocaleLowerCase().includes(q))?'roleplay':'story')).join('')+'</div>'):'')+(cs.length?section('Shop Commands','<div class="panel panel-body">'+cs.map(commandRow).join('')+'</div>'):'')}
 function render(preserve=false){const open=preserve?[...workspace.querySelectorAll('details[open][data-group]')].map(d=>d.dataset.group):[];const views={overview,commands:commandsView,menu:()=>menuView(false),collections:()=>heading('Collections','เลือกคอลเลกชันเพื่อดู Story และเมนูทั้งหมด')+cards(),roleplay:()=>menuView(true),favorites:favoritesView,collection:collectionView,item:detailView,search:searchView};workspace.innerHTML=(views[state.view]||overview)();open.forEach(g=>{let el=workspace.querySelector('details[data-group="'+g+'"]');if(el)el.open=true});QS('#crumb').textContent=names[state.view];document.querySelectorAll('.navbutton').forEach(b=>{const v=b.dataset.view,c=b.dataset.collection;const on=(v===state.view)||(v==='collections'&&state.view==='collection')||(v==='menu'&&state.view==='item')||(c&&state.view==='collection'&&c===state.set);b.classList.toggle('active',!!on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});QS('#menuCount').textContent=menus.length;QS('#favCount').textContent=favorites.size||''}
 function closeNav(){QS('#sidebar').classList.remove('open');QS('#shade').classList.remove('show');QS('#mobileToggle').setAttribute('aria-expanded','false')}
-function go(view,opts={}){state={view,set:'all',item:null,tab:'story',query:'',...opts};search.value='';QS('#clearSearch').hidden=true;closeNav();render();window.scrollTo(0,0)}
+// Hash routes keep a real browser history even when opened as a local HTML file.
+function defaultState(view='overview',opts={}){return {view,set:'all',item:null,tab:'story',query:'',...opts}}
+function hashFor(st){
+ const v=st.view;
+ if(v==='collection')return '#/collections/'+encodeURIComponent(st.set);
+ if(v==='item')return '#/item/'+encodeURIComponent(st.item)+'/'+(st.tab==='roleplay'?'roleplay':'story');
+ if(v==='menu'||v==='roleplay')return '#/'+v+(st.set!=='all'?'/'+encodeURIComponent(st.set):'');
+ if(v==='search')return '#/search?q='+encodeURIComponent(st.query);
+ return '#/'+v;
+}
+function readRoute(){
+ try{
+  const raw=location.hash.replace(/^#\/?/,'');const [path,query='']=raw.split('?');const parts=path.split('/').filter(Boolean).map(decodeURIComponent);const [view,id,tab]=parts;
+  if(view==='collections'&&keys.includes(id))return defaultState('collection',{set:id});
+  if(view==='item'&&byId(id)){const m=byId(id);return defaultState('item',{item:id,tab:tab==='roleplay'&&m.lines?.length?'roleplay':'story'});}
+  if(view==='menu'||view==='roleplay')return defaultState(view,{set:keys.includes(id)?id:'all'});
+  if(view==='search'){const q=new URLSearchParams(query).get('q')||'';return q.trim()?defaultState('search',{query:q}):defaultState();}
+  if(['overview','commands','collections','favorites'].includes(view))return defaultState(view);
+ }catch(e){}
+ return defaultState();
+}
+function showRoute(next,{scroll=0,preserve=false}={}){
+ state=next;search.value=state.view==='search'?state.query:'';QS('#clearSearch').hidden=!search.value;closeNav();render(preserve);window.scrollTo(0,scroll);
+}
+function navigate(next,{replace=false,keepScroll=false,searchReturn=null}={}){
+ const hash=hashFor(next);const oldScroll=window.scrollY||0;
+ const entry={portal:true,scroll:keepScroll?oldScroll:0,searchReturn};
+ try{
+  if(hash===location.hash){history.replaceState({...history.state,...entry},'',hash);}
+  else if(replace){history.replaceState(entry,'',hash);}
+  else{history.replaceState({...history.state,portal:true,scroll:oldScroll},'',location.hash||hashFor(state));history.pushState(entry,'',hash);}
+  showRoute(next,{scroll:keepScroll?oldScroll:0});
+ }catch(e){location.hash=hash;showRoute(next,{scroll:keepScroll?oldScroll:0});}
+}
+function go(view,opts={}){navigate(defaultState(view,opts))}
+function clearSearchRoute(){
+ if(state.view!=='search')return;
+ if(history.state?.searchReturn){history.back();}
+ else navigate(defaultState(),{replace:true});
+}
+function readHistory(){
+ const next=readRoute();showRoute(next,{scroll:history.state?.scroll||0});
+}
+window.addEventListener('popstate',readHistory);
+window.addEventListener('hashchange',()=>{if(hashFor(state)!==location.hash)readHistory()});
+
 function getCopyText(key){const parts=key.split(':');if(parts[0]==='shop')return shopGroups[Number(parts[1])]?.items[Number(parts[2])]?.text||'';if(parts[0]==='intro')return setIntros[parts[1]]||'';const m=byId(parts[0]);if(!m)return '';if(parts[1]==='story')return m.story||'';if(parts[1]==='all')return (m.lines||[]).join('\n');return m.lines?.[Number(parts[1])]||''}
 let toastTimer;function toast(text){let el=QS('#toast');el.textContent=text;el.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.hidden=true,1800)}
 async function doCopy(key,el){const text=getCopyText(key);let ok=false;if(!text)return;try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(text);ok=true}}catch(e){}if(!ok){const t=document.createElement('textarea');t.value=text;t.setAttribute('readonly','');t.style.position='fixed';t.style.left='-9999px';document.body.append(t);t.select();try{ok=document.execCommand('copy')}catch(e){}t.remove()}if(ok){const old=el.textContent;el.textContent='คัดลอกแล้ว ✓';el.classList.add('done');setTimeout(()=>{el.textContent=old;el.classList.remove('done')},1200);toast('คัดลอกแล้ว')}else{QS('#manualText').value=text;QS('#manual').showModal();QS('#manualText').select()}}
 function toggleFav(key){if(favorites.has(key))favorites.delete(key);else favorites.add(key);try{localStorage.setItem('sabinagisa.portal.favorites.v1',JSON.stringify([...favorites]));stored=true}catch(e){stored=false}render(true);toast(favorites.has(key)?'เพิ่มรายการโปรดแล้ว':'นำออกจากรายการโปรดแล้ว')}
 QS('#collectionNav').innerHTML='<span class="nav-label">Collections</span>'+keys.map(k=>'<button class="navbutton" data-collection="'+k+'"><span class="navicon">'+meta[k].glyph+'</span>'+meta[k].label+'<span class="count">'+count(k)+'</span></button>').join('');
-document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.copy){doCopy(b.dataset.copy,b);return}if(b.dataset.fav){toggleFav(b.dataset.fav);return}if(b.dataset.view){go(b.dataset.view);return}if(b.dataset.collection){go('collection',{set:b.dataset.collection});return}if(b.dataset.item){go('item',{item:b.dataset.item,tab:b.dataset.tab||'story'});return}if(b.dataset.filter){state.set=b.dataset.filter;render();return}if(b.dataset.detailTab){state.tab=b.dataset.detailTab;render();return}});
-search.addEventListener('input',()=>{const q=search.value.trim();QS('#clearSearch').hidden=!search.value;if(q){if(state.view!=='search')previous={...state};state={view:'search',query:q};render()}else if(state.view==='search'){state={...previous,query:''};render()}});
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.copy){doCopy(b.dataset.copy,b);return}if(b.dataset.fav){toggleFav(b.dataset.fav);return}if(b.dataset.view){go(b.dataset.view);return}if(b.dataset.collection){go('collection',{set:b.dataset.collection});return}if(b.dataset.item){go('item',{item:b.dataset.item,tab:b.dataset.tab||'story'});return}if(b.dataset.filter){navigate({...state,set:b.dataset.filter},{keepScroll:true});return}if(b.dataset.detailTab){navigate({...state,tab:b.dataset.detailTab},{keepScroll:true});return}});
+search.addEventListener('input',()=>{const raw=search.value,caret=search.selectionStart,q=raw.trim();QS('#clearSearch').hidden=!raw;if(q){
+ const ongoing=state.view==='search';const returnHash=ongoing?history.state?.searchReturn:hashFor(state);
+ // Keep one history entry per search session, not one per keystroke.
+ navigate(defaultState('search',{query:q}),{replace:ongoing,searchReturn:returnHash||null});
+ search.value=raw;search.focus();try{search.setSelectionRange?.(caret,caret)}catch(e){}
+ }else if(state.view==='search')clearSearchRoute();
+});
 QS('#clearSearch').addEventListener('click',()=>{search.value='';search.dispatchEvent(new Event('input'));search.focus()});
 document.addEventListener('keydown',e=>{if(e.key==='/'&&!['INPUT','TEXTAREA'].includes(document.activeElement.tagName)){e.preventDefault();search.focus()}if(e.key==='Escape'&&state.view==='search'){search.value='';search.dispatchEvent(new Event('input'));search.blur()}});
 QS('#mobileToggle').addEventListener('click',()=>{let open=QS('#sidebar').classList.toggle('open');QS('#shade').classList.toggle('show',open);QS('#mobileToggle').setAttribute('aria-expanded',String(open))});QS('#shade').addEventListener('click',closeNav);QS('#closeManual').addEventListener('click',()=>QS('#manual').close());
-render();
+// Preserve meaningful URL on reload and normalize the initial route.
+try{if('scrollRestoration' in history)history.scrollRestoration='manual';const initial=readRoute();history.replaceState({...history.state,portal:true,scroll:history.state?.scroll||0},'',hashFor(initial));showRoute(initial,{scroll:history.state?.scroll||0});}
+catch(e){showRoute(readRoute())}
 </script></body></html>
